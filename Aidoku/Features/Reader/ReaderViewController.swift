@@ -1356,6 +1356,7 @@ extension ReaderViewController {
     }
 
     @objc func handleTap(_ gestureRecognizer: UITapGestureRecognizer) {
+        guard (reader as? ReaderWebtoonViewController)?.shouldSuppressAutoScrollTap != true else { return }
         let point = gestureRecognizer.location(in: view)
         let overlayModeEnabled = AppSettings.dictionary.textOverlayMode.get()
         let singleTapLookupEnabled = isDictionarySingleTapLookupActiveForCurrentChapter

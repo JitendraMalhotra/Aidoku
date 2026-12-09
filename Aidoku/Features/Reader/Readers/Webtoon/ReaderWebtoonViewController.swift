@@ -72,6 +72,9 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
     private let autoScrollCounter = UILabel()
     private lazy var autoScrollTouch = AutoScrollTouchRecognizer(target: self, action: #selector(handleAutoScrollTouch(_:)))
 
+    private var autoScrollTouchStartedAt: TimeInterval = 0
+    private var autoScrollLastHoldEndedAt: TimeInterval = -100
+
     private(set) var isAutoScrolling = false {
         didSet {
             guard isAutoScrolling != oldValue else { return }
@@ -339,6 +342,10 @@ extension ReaderWebtoonViewController {
         updateContentScrollingState()
     }
 
+    var shouldSuppressAutoScrollTap: Bool {
+        isAutoScrolling && ((autoScrollFingerDown && CACurrentMediaTime() - autoScrollTouchStartedAt >= 0.2) || CACurrentMediaTime() - autoScrollLastHoldEndedAt < 0.35)
+    }
+
     private func resetAutoScrollSample() {
         autoScrollSampleStart = nil
         autoScrollSampleFrames = 0
@@ -350,12 +357,16 @@ extension ReaderWebtoonViewController {
         switch gesture.state {
         case .began, .changed:
             if !autoScrollFingerDown {
+                autoScrollTouchStartedAt = CACurrentMediaTime()
                 autoScrollFingerDown = true
                 autoScrollLastTimestamp = nil
                 resetAutoScrollSample()
                 updateContentScrollingState()
             }
         case .ended, .cancelled, .failed:
+            if autoScrollFingerDown && CACurrentMediaTime() - autoScrollTouchStartedAt >= 0.2 {
+                autoScrollLastHoldEndedAt = CACurrentMediaTime()
+            }
             autoScrollFingerDown = false
             autoScrollLastTimestamp = nil
             if !scrollView.isDragging && !scrollView.isDecelerating {
