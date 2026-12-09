@@ -136,6 +136,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 "Reader.pillarboxOrientation": "both",
                 "Reader.autoScroll": false,
                 "Reader.autoScrollSpeed": 5,
+                "Reader.autoScrollShowFPS": false,
                 "Reader.orientation": "device",
 
                 "Reader.textReaderStyle": "scroll",

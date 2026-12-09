@@ -9,6 +9,7 @@ import AidokuRunner
 import AsyncDisplayKit
 import Nuke
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 class ReaderWebtoonViewController: ZoomableCollectionViewController {
     let viewModel: ReaderWebtoonViewModel
@@ -64,6 +65,12 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
     private var autoScrollDisplayLink: CADisplayLink?
     private var autoScrollLastTimestamp: CFTimeInterval?
     private var autoScrollPausedForUserInteraction = false
+    private var autoScrollFingerDown = false
+    private var autoScrollSampleStart: CFTimeInterval?
+    private var autoScrollSampleFrames = 0
+    private var autoScrollMeasuredFPS = 0.0
+    private let autoScrollCounter = UILabel()
+    private lazy var autoScrollTouch = AutoScrollTouchRecognizer(target: self, action: #selector(handleAutoScrollTouch(_:)))
 
     private(set) var isAutoScrolling = false {
         didSet {
@@ -112,6 +119,27 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
         scrollView.bounces = false // bouncing can cause issues with page appending
         scrollView.scrollsToTop = false // dont want status bar tap to work
         scrollView.panGestureRecognizer.addTarget(self, action: #selector(handleAutoScrollPan(_:)))
+        autoScrollTouch.cancelsTouchesInView = false
+        autoScrollTouch.delaysTouchesBegan = false
+        autoScrollTouch.delaysTouchesEnded = false
+        autoScrollTouch.isEnabled = false
+        view.addGestureRecognizer(autoScrollTouch)
+        autoScrollCounter.translatesAutoresizingMaskIntoConstraints = false
+        autoScrollCounter.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        autoScrollCounter.textColor = .white
+        autoScrollCounter.backgroundColor = UIColor.black.withAlphaComponent(0.75)
+        autoScrollCounter.textAlignment = .center
+        autoScrollCounter.layer.cornerRadius = 6
+        autoScrollCounter.clipsToBounds = true
+        autoScrollCounter.isUserInteractionEnabled = false
+        autoScrollCounter.isHidden = true
+        view.addSubview(autoScrollCounter)
+        NSLayoutConstraint.activate([
+            autoScrollCounter.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            autoScrollCounter.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
+            autoScrollCounter.widthAnchor.constraint(equalToConstant: 220),
+            autoScrollCounter.heightAnchor.constraint(equalToConstant: 26)
+        ])
         scrollNode.insetsLayoutMarginsFromSafeArea = false
 
         if #available(iOS 27.0, *) {
@@ -271,6 +299,10 @@ extension ReaderWebtoonViewController {
         autoScrollLastTimestamp = nil
         autoScrollDisplayLink?.invalidate()
         autoScrollDisplayLink = nil
+        autoScrollTouch.isEnabled = false
+        autoScrollFingerDown = false
+        autoScrollCounter.isHidden = true
+        resetAutoScrollSample()
 
         updateContentScrollingState()
     }
@@ -279,9 +311,13 @@ extension ReaderWebtoonViewController {
         guard !isAutoScrolling else { return }
 
         isAutoScrolling = true
+        autoScrollTouch.isEnabled = true
+        restorePreloadRange()
         resumeAutoScroll()
 
         let displayLink = CADisplayLink(target: self, selector: #selector(handleAutoScrollFrame(_:)))
+        let maximum = Float(view.window?.screen.maximumFramesPerSecond ?? 60)
+        displayLink.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
         displayLink.add(to: .main, forMode: .common)
         autoScrollDisplayLink = displayLink
 
@@ -292,6 +328,7 @@ extension ReaderWebtoonViewController {
         guard isAutoScrolling else { return }
         autoScrollPausedForUserInteraction = true
         autoScrollLastTimestamp = nil
+        resetAutoScrollSample()
         updateContentScrollingState()
     }
 
@@ -302,12 +339,49 @@ extension ReaderWebtoonViewController {
         updateContentScrollingState()
     }
 
+    private func resetAutoScrollSample() {
+        autoScrollSampleStart = nil
+        autoScrollSampleFrames = 0
+        autoScrollMeasuredFPS = 0
+    }
+
+    @objc private func handleAutoScrollTouch(_ gesture: UIGestureRecognizer) {
+        guard isAutoScrolling else { return }
+        switch gesture.state {
+        case .began, .changed:
+            if !autoScrollFingerDown {
+                autoScrollFingerDown = true
+                autoScrollLastTimestamp = nil
+                resetAutoScrollSample()
+                updateContentScrollingState()
+            }
+        case .ended, .cancelled, .failed:
+            autoScrollFingerDown = false
+            autoScrollLastTimestamp = nil
+            if !scrollView.isDragging && !scrollView.isDecelerating {
+                resumeAutoScroll()
+            }
+            updateContentScrollingState()
+        default: break
+        }
+    }
+
     @objc private func handleAutoScrollPan(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .began else { return }
         pauseAutoScroll()
     }
 
     @objc private func handleAutoScrollFrame(_ displayLink: CADisplayLink) {
+        let showCounter = UserDefaults.standard.bool(forKey: "Reader.autoScrollShowFPS")
+        autoScrollCounter.isHidden = !showCounter
+        let hz = Int((1 / max(displayLink.targetTimestamp - displayLink.timestamp, 0.001)).rounded())
+        let paused = autoScrollFingerDown || autoScrollPausedForUserInteraction || isZooming || isSliding
+        if paused {
+            autoScrollLastTimestamp = nil
+            resetAutoScrollSample()
+            if showCounter { autoScrollCounter.text = "Paused | \(hz) Hz" }
+            return
+        }
         defer { autoScrollLastTimestamp = displayLink.timestamp }
 
         guard
@@ -320,8 +394,6 @@ extension ReaderWebtoonViewController {
             return
         }
 
-        restorePreloadRange()
-
         let speed = max(UserDefaults.standard.integer(forKey: "Reader.autoScrollSpeed"), 1)
         let distance = CGFloat(speed * 100) * CGFloat(displayLink.timestamp - previousTimestamp)
         let minimumY = -scrollView.adjustedContentInset.top
@@ -332,6 +404,23 @@ extension ReaderWebtoonViewController {
         let nextY = min(max(scrollView.contentOffset.y + distance, minimumY), maximumY)
 
         scrollView.setContentOffset(.init(x: scrollView.contentOffset.x, y: nextY), animated: false)
+
+        if let start = autoScrollSampleStart {
+            autoScrollSampleFrames += 1
+            let elapsed = displayLink.timestamp - start
+            if elapsed >= 0.5 {
+                autoScrollMeasuredFPS = Double(autoScrollSampleFrames) / elapsed
+                autoScrollSampleStart = displayLink.timestamp
+                autoScrollSampleFrames = 0
+            }
+        } else {
+            autoScrollSampleStart = displayLink.timestamp
+        }
+        if showCounter {
+            autoScrollCounter.text = autoScrollMeasuredFPS > 0
+                ? "\(Int(autoScrollMeasuredFPS.rounded())) FPS | \(hz) Hz"
+                : "Measuring | \(hz) Hz"
+        }
 
         if nextY >= maximumY {
             stopAutoScroll()
@@ -347,7 +436,7 @@ extension ReaderWebtoonViewController {
         isContentScrolling =
             scrollView.isDragging
             || scrollView.isDecelerating
-            || (isAutoScrolling && !autoScrollPausedForUserInteraction)
+            || (isAutoScrolling && !autoScrollPausedForUserInteraction && !autoScrollFingerDown)
     }
 }
 
@@ -460,6 +549,7 @@ extension ReaderWebtoonViewController: UIContextMenuInteractionDelegate {
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard
+            !isAutoScrolling,
             case let point = interaction.location(in: collectionNode.view),
             let indexPath = collectionNode.indexPathForItem(at: point),
             let node = collectionNode.nodeForItem(at: indexPath) as? ReaderWebtoonPageNode,
@@ -1068,4 +1158,43 @@ extension ReaderWebtoonViewController: ASCollectionDataSource {
             }
         }
     }
+}
+
+// Observe touch lifetime without cancelling normal reader gestures.
+private final class AutoScrollTouchRecognizer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private var activeTouches = Set<UITouch>()
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        activeTouches.formUnion(touches)
+        state = state == .possible ? .began : .changed
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .changed
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        activeTouches.subtract(touches)
+        state = activeTouches.isEmpty ? .ended : .changed
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        activeTouches.subtract(touches)
+        state = activeTouches.isEmpty ? .cancelled : .changed
+    }
+
+    override func reset() {
+        super.reset()
+        activeTouches.removeAll()
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 }

@@ -594,6 +594,12 @@ extension Settings {
                         value: .stepper(.init(minimumValue: 1, maximumValue: 10, stepValue: 1))
                     ),
                     .init(
+                        key: "Reader.autoScrollShowFPS",
+                        title: "Show FPS/Hz counter",
+                        requires: "Reader.autoScroll",
+                        value: .toggle(.init())
+                    ),
+                    .init(
                         key: AppSettings.reader.autoScrollPosition.key,
                         title: NSLocalizedString("AUTO_SCROLL_POSITION"),
                         requires: "Reader.autoScroll",

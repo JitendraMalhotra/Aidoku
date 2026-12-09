@@ -536,6 +536,14 @@ extension ReaderSettingsView {
                 )
                 SettingView(
                     setting: .init(
+                        key: "Reader.autoScrollShowFPS",
+                        title: "Show FPS/Hz counter",
+                        requires: "Reader.autoScroll",
+                        value: .toggle(.init())
+                    )
+                )
+                SettingView(
+                    setting: .init(
                         key: AppSettings.reader.autoScrollPosition.key,
                         title: NSLocalizedString("AUTO_SCROLL_POSITION"),
                         requires: "Reader.autoScroll",

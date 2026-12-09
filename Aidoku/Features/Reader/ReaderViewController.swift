@@ -1268,6 +1268,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
     }
 
     @objc private func handleDictionaryLongPress(_ gestureRecognizer: UILongPressGestureRecognizer) {
+        guard (reader as? ReaderWebtoonViewController)?.isAutoScrolling != true else { return }
         guard
             #available(iOS 18.0, *),
             isDictionaryLongPressLookupActiveForCurrentChapter,
